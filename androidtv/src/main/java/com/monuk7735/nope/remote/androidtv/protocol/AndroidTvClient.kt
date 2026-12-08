@@ -167,6 +167,9 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
                             if (isActive && !isExplicitDisconnect) {
                                 Log.w(TAG, "Connection lost during read", e)
                             }
+                            // TLS 1.3 reports a rejected client cert only on first read;
+                            // surface it so it's treated as "needs pairing", not "lost".
+                            if (!wasConnected && isActive && !isExplicitDisconnect) throw e
                             break
                         }
 
