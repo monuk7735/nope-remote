@@ -7,6 +7,7 @@
     Nope Remote is an open-source Android application that turns your smartphone into a powerful universal remote control for Infrared (IR) devices and Android TV / Google TV. Built with modern Android technologies, it offers a sleek Material You interface, automated network discovery, and advanced features like Custom Macros to automate your home entertainment system.
   </p>
 
+
 <div align="center">
 
 [![GitHub License](https://img.shields.io/github/license/monuk7735/nope-remote)](LICENSE)
