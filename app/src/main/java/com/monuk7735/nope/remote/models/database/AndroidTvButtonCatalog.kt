@@ -5,15 +5,12 @@ object AndroidTvButtonCatalog {
     fun createAllAvailableButtons(): List<AndroidTvButtonDBModel> = listOf(
         // Power & System
         AndroidTvButtonDBModel(name = "Power", keyCodeName = "KEYCODE_POWER"),
-        AndroidTvButtonDBModel(name = "TV Power", keyCodeName = "KEYCODE_TV_POWER"),
-        AndroidTvButtonDBModel(name = "Sleep", keyCodeName = "KEYCODE_SLEEP"),
         AndroidTvButtonDBModel(name = "Keyboard", keyCodeName = "ACTION_KEYBOARD"),
+        AndroidTvButtonDBModel(name = "Backspace", keyCodeName = "KEYCODE_DEL"),
         AndroidTvButtonDBModel(name = "Settings", keyCodeName = "KEYCODE_SETTINGS"),
         AndroidTvButtonDBModel(name = "Input", keyCodeName = "KEYCODE_TV_INPUT"),
-        AndroidTvButtonDBModel(name = "Info", keyCodeName = "KEYCODE_INFO"),
-        AndroidTvButtonDBModel(name = "Guide", keyCodeName = "KEYCODE_GUIDE"),
         AndroidTvButtonDBModel(name = "Menu", keyCodeName = "KEYCODE_MENU"),
-        AndroidTvButtonDBModel(name = "Apps", keyCodeName = "KEYCODE_APP_SWITCH"),
+        AndroidTvButtonDBModel(name = "Search", keyCodeName = "KEYCODE_SEARCH"),
 
         // Navigation
         AndroidTvButtonDBModel(name = "Up", keyCodeName = "KEYCODE_DPAD_UP"),
@@ -35,8 +32,6 @@ object AndroidTvButtonCatalog {
 
         // Media Controls
         AndroidTvButtonDBModel(name = "Play/Pause", keyCodeName = "KEYCODE_MEDIA_PLAY_PAUSE"),
-        AndroidTvButtonDBModel(name = "Play", keyCodeName = "KEYCODE_MEDIA_PLAY"),
-        AndroidTvButtonDBModel(name = "Pause", keyCodeName = "KEYCODE_MEDIA_PAUSE"),
         AndroidTvButtonDBModel(name = "Stop", keyCodeName = "KEYCODE_MEDIA_STOP"),
         AndroidTvButtonDBModel(name = "Rewind", keyCodeName = "KEYCODE_MEDIA_REWIND"),
         AndroidTvButtonDBModel(
@@ -45,31 +40,6 @@ object AndroidTvButtonCatalog {
         ),
         AndroidTvButtonDBModel(name = "Previous", keyCodeName = "KEYCODE_MEDIA_PREVIOUS"),
         AndroidTvButtonDBModel(name = "Next", keyCodeName = "KEYCODE_MEDIA_NEXT"),
-
-        // Voice & Search
-        AndroidTvButtonDBModel(name = "Assistant", keyCodeName = "KEYCODE_VOICE_ASSIST"),
-        AndroidTvButtonDBModel(name = "Search", keyCodeName = "KEYCODE_SEARCH"),
-
-        // Captions
-        AndroidTvButtonDBModel(name = "Captions", keyCodeName = "KEYCODE_CAPTIONS"),
-
-        // Color buttons
-        AndroidTvButtonDBModel(name = "Red", keyCodeName = "KEYCODE_PROG_RED"),
-        AndroidTvButtonDBModel(name = "Green", keyCodeName = "KEYCODE_PROG_GREEN"),
-        AndroidTvButtonDBModel(name = "Yellow", keyCodeName = "KEYCODE_PROG_YELLOW"),
-        AndroidTvButtonDBModel(name = "Blue", keyCodeName = "KEYCODE_PROG_BLUE"),
-
-        // Digits
-        AndroidTvButtonDBModel(name = "0", keyCodeName = "KEYCODE_0"),
-        AndroidTvButtonDBModel(name = "1", keyCodeName = "KEYCODE_1"),
-        AndroidTvButtonDBModel(name = "2", keyCodeName = "KEYCODE_2"),
-        AndroidTvButtonDBModel(name = "3", keyCodeName = "KEYCODE_3"),
-        AndroidTvButtonDBModel(name = "4", keyCodeName = "KEYCODE_4"),
-        AndroidTvButtonDBModel(name = "5", keyCodeName = "KEYCODE_5"),
-        AndroidTvButtonDBModel(name = "6", keyCodeName = "KEYCODE_6"),
-        AndroidTvButtonDBModel(name = "7", keyCodeName = "KEYCODE_7"),
-        AndroidTvButtonDBModel(name = "8", keyCodeName = "KEYCODE_8"),
-        AndroidTvButtonDBModel(name = "9", keyCodeName = "KEYCODE_9"),
     )
 
     fun getDefaultOnScreenButtons(): List<AndroidTvButtonDBModel> = listOf(

@@ -25,13 +25,13 @@ class AndroidTvLayoutEditorTest {
     @Test
     fun testAndroidTvButtonCatalog_containsAllStandardKeys() {
         val allButtons = AndroidTvButtonCatalog.createAllAvailableButtons()
-        assertTrue("Catalog should contain comprehensive set of buttons", allButtons.size >= 35)
+        assertTrue("Catalog should contain standard set of buttons", allButtons.size >= 20)
 
         val keyCodes = allButtons.map { it.keyCodeName }.toSet()
         val expectedKeys = listOf(
             "KEYCODE_POWER",
-            "KEYCODE_TV_POWER",
             "ACTION_KEYBOARD",
+            "KEYCODE_DEL",
             "KEYCODE_DPAD_UP",
             "KEYCODE_DPAD_DOWN",
             "KEYCODE_DPAD_LEFT",
@@ -48,19 +48,12 @@ class AndroidTvLayoutEditorTest {
             "KEYCODE_CHANNEL_UP",
             "KEYCODE_CHANNEL_DOWN",
             "KEYCODE_MEDIA_PLAY_PAUSE",
-            "KEYCODE_MEDIA_PLAY",
-            "KEYCODE_MEDIA_PAUSE",
             "KEYCODE_MEDIA_STOP",
             "KEYCODE_MEDIA_REWIND",
             "KEYCODE_MEDIA_FAST_FORWARD",
             "KEYCODE_MEDIA_PREVIOUS",
             "KEYCODE_MEDIA_NEXT",
-            "KEYCODE_VOICE_ASSIST",
             "KEYCODE_SEARCH",
-            "KEYCODE_CAPTIONS",
-            "KEYCODE_0",
-            "KEYCODE_1",
-            "KEYCODE_9",
         )
 
         for (expected in expectedKeys) {
@@ -191,12 +184,24 @@ class AndroidTvLayoutEditorTest {
         assertFalse(offScreen.isEmpty())
 
         val allDigits = device.getAllDigits()
-        assertEquals("Should have all 10 digits 0..9", 10, allDigits.size)
+        assertTrue("Default catalog should not include separate digit buttons", allDigits.isEmpty())
+
+        val deviceWithDigits = device.copy(
+            offScreenButtons = offScreen + (0..9).map {
+                AndroidTvButtonDBModel(name = "$it", keyCodeName = "KEYCODE_$it")
+            },
+        )
+        val customDigits = deviceWithDigits.getAllDigits()
+        assertEquals(
+            "Should have all 10 digits 0..9 when explicitly present",
+            10,
+            customDigits.size,
+        )
         for (i in 0..9) {
-            assertEquals(i, allDigits[i].getDigitValue())
+            assertEquals(i, customDigits[i].getDigitValue())
         }
 
-        val nonDigits = device.getAllOffScreenNonDigits()
+        val nonDigits = deviceWithDigits.getAllOffScreenNonDigits()
         for (btn in nonDigits) {
             assertNull("Non-digits list should not contain digits", btn.getDigitValue())
         }

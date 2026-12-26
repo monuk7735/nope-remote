@@ -1,5 +1,6 @@
 package com.monuk7735.nope.remote.androidtv
 
+import com.google.protobuf.UnknownFieldSet
 import com.monuk7735.nope.remote.androidtv.proto.pairing.Pairingmessage
 import com.monuk7735.nope.remote.androidtv.proto.remote.Remotemessage
 import com.monuk7735.nope.remote.androidtv.protocol.AndroidTvClient
@@ -189,5 +190,115 @@ class AndroidTvProtocolTest {
         val parsedResp = Remotemessage.RemoteMessage.parseFrom(pingResp.toByteArray())
         assertTrue(parsedResp.hasRemotePingResponse())
         assertEquals(42, parsedResp.remotePingResponse.val1)
+    }
+
+    @Test
+    fun testTextBatchEditWireFormat() {
+        val msg = AndroidTvClient.buildTextBatchEditMessage(
+            text = "hello",
+            imeCounter = 3,
+            fieldCounter = 7,
+        )
+        val parsed = Remotemessage.RemoteMessage.parseFrom(msg.toByteArray())
+
+        assertTrue(parsed.hasRemoteImeBatchEdit())
+        val batchEdit = parsed.remoteImeBatchEdit
+        assertEquals(3, batchEdit.imeCounter)
+        assertEquals(7, batchEdit.fieldCounter)
+        assertEquals(1, batchEdit.editInfoCount)
+
+        // Verify RemoteEditInfo wire format: insert = 1, text_field_status (RemoteImeObject) = 2
+        val editInfoUnknown = batchEdit.getEditInfo(0).unknownFields
+        assertEquals(listOf(1L), editInfoUnknown.getField(1).varintList)
+
+        val imeObjectBytes = editInfoUnknown.getField(2).lengthDelimitedList.single()
+        val imeObjectUnknown = UnknownFieldSet.parseFrom(imeObjectBytes)
+        // RemoteImeObject: start = 1, end = 2, value = 3
+        assertEquals(listOf(5L), imeObjectUnknown.getField(1).varintList)
+        assertEquals(listOf(5L), imeObjectUnknown.getField(2).varintList)
+        assertEquals(
+            "hello",
+            imeObjectUnknown.getField(3).lengthDelimitedList.single().toStringUtf8(),
+        )
+    }
+
+    @Test
+    fun testImeStateUpdatesFromKeyInjectShowRequestAndBatchEdit() {
+        val imeState = AndroidTvClient.ImeState()
+
+        // Fallback to batch edit before key inject / show request
+        imeState.onImeBatchEdit(
+            Remotemessage.RemoteImeBatchEdit.newBuilder()
+                .setImeCounter(1)
+                .setFieldCounter(2)
+                .build(),
+        )
+        assertEquals(1, imeState.imeCounter)
+        assertEquals(2, imeState.fieldCounter)
+
+        // Key inject sets imeCounter from appInfo.counter and fieldCounter from textFieldStatus
+        imeState.onImeKeyInject(
+            Remotemessage.RemoteImeKeyInject.newBuilder()
+                .setAppInfo(
+                    Remotemessage.RemoteAppInfo.newBuilder()
+                        .setAppPackage("com.google.android.youtube.tv")
+                        .setCounter(4)
+                        .build(),
+                )
+                .setTextFieldStatus(
+                    Remotemessage.RemoteTextFieldStatus.newBuilder()
+                        .setCounterField(5)
+                        .build(),
+                )
+                .build(),
+        )
+        assertEquals(4, imeState.imeCounter)
+        assertEquals(5, imeState.fieldCounter)
+
+        // Show request updates fieldCounter when a text field is focused
+        imeState.onImeShowRequest(
+            Remotemessage.RemoteImeShowRequest.newBuilder()
+                .setRemoteTextFieldStatus(
+                    Remotemessage.RemoteTextFieldStatus.newBuilder()
+                        .setCounterField(9)
+                        .build(),
+                )
+                .build(),
+        )
+        assertEquals(4, imeState.imeCounter)
+        assertEquals(9, imeState.fieldCounter)
+
+        // Subsequent batch edit does not overwrite authoritative counters
+        imeState.onImeBatchEdit(
+            Remotemessage.RemoteImeBatchEdit.newBuilder()
+                .setImeCounter(0)
+                .setFieldCounter(0)
+                .build(),
+        )
+        assertEquals(4, imeState.imeCounter)
+        assertEquals(9, imeState.fieldCounter)
+
+        imeState.reset()
+        assertEquals(0, imeState.imeCounter)
+        assertEquals(0, imeState.fieldCounter)
+    }
+
+    @Test
+    fun testComputeTextDiff() {
+        val insert = AndroidTvClient.computeTextDiff("he", "hello")
+        assertEquals(0, insert.backspaces)
+        assertEquals("llo", insert.textToInsert)
+
+        val delete = AndroidTvClient.computeTextDiff("hello", "he")
+        assertEquals(3, delete.backspaces)
+        assertEquals("", delete.textToInsert)
+
+        val autocorrect = AndroidTvClient.computeTextDiff("teh", "the")
+        assertEquals(2, autocorrect.backspaces)
+        assertEquals("he", autocorrect.textToInsert)
+
+        val clearAll = AndroidTvClient.computeTextDiff("abc", "")
+        assertEquals(3, clearAll.backspaces)
+        assertEquals("", clearAll.textToInsert)
     }
 }

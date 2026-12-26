@@ -5,10 +5,14 @@ import android.content.SharedPreferences
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -25,14 +29,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PowerSettingsNew
@@ -51,6 +59,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,18 +79,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -306,6 +326,7 @@ private fun AndroidTvRemoteContent(
 
     var showKeyboardDialog by remember { mutableStateOf(false) }
     var textToSend by remember { mutableStateOf("") }
+    var isDirectInput by remember { mutableStateOf(true) }
 
     // Pairing dialog state
     var showPairingDialog by remember { mutableStateOf(false) }
@@ -759,24 +780,22 @@ private fun AndroidTvRemoteContent(
                             modifier = Modifier.fillMaxWidth(0.92f),
                         )
 
-                        // Bottom Controls: Numbers on left, Joined Volume in center, Extras on right
+                        // Bottom Controls: Keyboard on left, Joined Volume in center, Extras on right
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val digits = baseTvDevice.getAllDigits()
-                            if (digits.isNotEmpty()) {
-                                AndroidTvButtonDigits(
-                                    digitButtons = digits,
-                                    size = 64.dp,
-                                    onClick = { button ->
-                                        button.getRemoteKeyCode()?.let { sendKey(it) }
-                                    },
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.size(64.dp))
-                            }
+                            RemoteButtonSingle(
+                                name = "Keyboard",
+                                icon = Icons.Outlined.Keyboard,
+                                offsetX = 0f,
+                                offsetY = 0f,
+                                onClick = {
+                                    vibrate()
+                                    showKeyboardDialog = true
+                                },
+                            )
 
                             RemoteVolumePill(
                                 onVolumeUp = {
@@ -1034,44 +1053,228 @@ private fun AndroidTvRemoteContent(
 
     // Keyboard Text Input Dialog
     if (showKeyboardDialog) {
+        val clipboardManager = LocalClipboardManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        val directFocusRequester = remember { FocusRequester() }
+        var directInputBuffer by remember {
+            mutableStateOf(TextFieldValue(text = " ", selection = TextRange(1)))
+        }
+        var directPreviewText by remember { mutableStateOf("") }
+        var directInputTick by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(isDirectInput) {
+            if (isDirectInput) {
+                delay(100)
+                directFocusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+
+        LaunchedEffect(directInputTick) {
+            if (directInputTick > 0 && directPreviewText.isNotEmpty()) {
+                delay(1000L)
+                directPreviewText = ""
+                directInputBuffer = TextFieldValue(text = " ", selection = TextRange(1))
+            }
+        }
+
         AlertDialog(
-            onDismissRequest = { showKeyboardDialog = false },
+            onDismissRequest = {
+                textToSend = ""
+                directPreviewText = ""
+                directInputBuffer = TextFieldValue(text = " ", selection = TextRange(1))
+                showKeyboardDialog = false
+            },
             title = { Text("Keyboard Input") },
             text = {
                 Column {
-                    Text(
-                        text = "Type text to inject directly into the active " +
-                            "input field on your TV.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = isDirectInput,
+                            onClick = {
+                                if (!isDirectInput) {
+                                    isDirectInput = true
+                                    textToSend = ""
+                                    directPreviewText = ""
+                                    directInputBuffer = TextFieldValue(
+                                        text = " ",
+                                        selection = TextRange(1),
+                                    )
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        ) {
+                            Text("Direct")
+                        }
+                        SegmentedButton(
+                            selected = !isDirectInput,
+                            onClick = {
+                                if (isDirectInput) {
+                                    isDirectInput = false
+                                    textToSend = ""
+                                    directPreviewText = ""
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        ) {
+                            Text("Text Box")
+                        }
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = textToSend,
-                        onValueChange = { textToSend = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search or type here...") },
-                        singleLine = true,
-                    )
+                    if (isDirectInput) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                .clickable {
+                                    directFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                }
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicTextField(
+                                value = directInputBuffer,
+                                onValueChange = { newValue ->
+                                    if (!newValue.text.startsWith(" ")) {
+                                        // Sentinel space was deleted -> user pressed Backspace
+                                        vibrate()
+                                        client.sendBackspace()
+                                        directInputBuffer = TextFieldValue(
+                                            text = " ",
+                                            selection = TextRange(1),
+                                        )
+                                        if (directPreviewText.isNotEmpty()) {
+                                            directPreviewText = directPreviewText.dropLast(1)
+                                        }
+                                        directInputTick++
+                                    } else {
+                                        val oldActual = directInputBuffer.text.drop(1)
+                                        val newActual = newValue.text.drop(1)
+                                        val diff = AndroidTvClient.computeTextDiff(
+                                            oldActual,
+                                            newActual,
+                                        )
+                                        directInputBuffer = newValue
+                                        repeat(diff.backspaces) {
+                                            client.sendBackspace()
+                                        }
+                                        if (diff.textToInsert.isNotEmpty()) {
+                                            client.sendText(diff.textToInsert)
+                                        }
+                                        directPreviewText = newActual
+                                        directInputTick++
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(1.dp)
+                                    .alpha(0f)
+                                    .focusRequester(directFocusRequester),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        vibrate()
+                                        client.sendKey(Remotemessage.RemoteKeyCode.KEYCODE_ENTER)
+                                        directPreviewText = ""
+                                        directInputBuffer = TextFieldValue(
+                                            text = " ",
+                                            selection = TextRange(1),
+                                        )
+                                    },
+                                ),
+                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = directPreviewText.isNotEmpty(),
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                            ) {
+                                Text(
+                                    text = directPreviewText,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (directPreviewText.isEmpty()) {
+                                Text(
+                                    text = "Type on your keyboard...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Type or paste text, then tap Send to TV.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = textToSend,
+                            onValueChange = { textToSend = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("Search or type here...") },
+                            singleLine = true,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val clipText = clipboardManager.getText()?.text
+                                        if (!clipText.isNullOrEmpty()) {
+                                            textToSend += clipText
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentPaste,
+                                        contentDescription = "Paste from clipboard",
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    if (textToSend.isNotEmpty()) {
+                                        vibrate()
+                                        client.sendText(textToSend)
+                                        textToSend = ""
+                                    }
+                                },
+                            ),
+                        )
+                    }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        if (textToSend.isNotEmpty()) {
-                            vibrate()
-                            client.sendText(textToSend)
-                            textToSend = ""
-                            showKeyboardDialog = false
-                        }
-                    },
-                ) {
-                    Text("Send to TV")
+                if (!isDirectInput) {
+                    Button(
+                        onClick = {
+                            if (textToSend.isNotEmpty()) {
+                                vibrate()
+                                client.sendText(textToSend)
+                                textToSend = ""
+                            }
+                        },
+                        enabled = textToSend.isNotEmpty(),
+                    ) {
+                        Text("Send to TV")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showKeyboardDialog = false }) {
-                    Text("Cancel")
+                if (!isDirectInput) {
+                    TextButton(
+                        onClick = {
+                            textToSend = ""
+                            showKeyboardDialog = false
+                        },
+                    ) {
+                        Text("Cancel")
+                    }
                 }
             },
         )

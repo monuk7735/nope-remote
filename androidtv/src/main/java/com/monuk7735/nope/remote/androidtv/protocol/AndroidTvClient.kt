@@ -1,6 +1,8 @@
 package com.monuk7735.nope.remote.androidtv.protocol
 
 import android.util.Log
+import com.google.protobuf.ByteString
+import com.google.protobuf.UnknownFieldSet
 import com.monuk7735.nope.remote.androidtv.proto.remote.Remotemessage
 import com.monuk7735.nope.remote.androidtv.ssl.AndroidTvSslManager
 import java.io.EOFException
@@ -15,6 +17,7 @@ import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +93,71 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
 
             return Pair(title, description)
         }
+
+        data class TextDiff(val backspaces: Int, val textToInsert: String)
+
+        fun computeTextDiff(oldText: String, newText: String): TextDiff {
+            val minLen = minOf(oldText.length, newText.length)
+            var commonPrefix = 0
+            while (commonPrefix < minLen && oldText[commonPrefix] == newText[commonPrefix]) {
+                commonPrefix++
+            }
+            return TextDiff(
+                backspaces = oldText.length - commonPrefix,
+                textToInsert = newText.substring(commonPrefix),
+            )
+        }
+
+        internal fun buildTextBatchEditMessage(
+            text: String,
+            imeCounter: Int,
+            fieldCounter: Int,
+        ): Remotemessage.RemoteMessage {
+            val cursor = text.length
+            // Android TV Remote v2 wire format:
+            // RemoteImeObject { int32 start = 1; int32 end = 2; string value = 3; }
+            // RemoteEditInfo  { int32 insert = 1; RemoteImeObject text_field_status = 2; }
+            val imeObjectFields = UnknownFieldSet.newBuilder()
+                .addField(
+                    1,
+                    UnknownFieldSet.Field.newBuilder().addVarint(cursor.toLong()).build(),
+                )
+                .addField(
+                    2,
+                    UnknownFieldSet.Field.newBuilder().addVarint(cursor.toLong()).build(),
+                )
+                .addField(
+                    3,
+                    UnknownFieldSet.Field.newBuilder()
+                        .addLengthDelimited(ByteString.copyFromUtf8(text))
+                        .build(),
+                )
+                .build()
+
+            val editInfoFields = UnknownFieldSet.newBuilder()
+                .addField(1, UnknownFieldSet.Field.newBuilder().addVarint(1L).build())
+                .addField(
+                    2,
+                    UnknownFieldSet.Field.newBuilder()
+                        .addLengthDelimited(imeObjectFields.toByteString())
+                        .build(),
+                )
+                .build()
+
+            val editInfo = Remotemessage.RemoteEditInfo.newBuilder()
+                .setUnknownFields(editInfoFields)
+                .build()
+
+            val batchEdit = Remotemessage.RemoteImeBatchEdit.newBuilder()
+                .setImeCounter(imeCounter)
+                .setFieldCounter(fieldCounter)
+                .addEditInfo(editInfo)
+                .build()
+
+            return Remotemessage.RemoteMessage.newBuilder()
+                .setRemoteImeBatchEdit(batchEdit)
+                .build()
+        }
     }
 
     sealed class ConnectionState {
@@ -118,11 +186,10 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
     private var connectionJob: Job? = null
     private val clientScope = CoroutineScope(Dispatchers.IO + Job())
 
-    @Volatile
-    private var imeCounter: Int = 0
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val sendDispatcher = Dispatchers.IO.limitedParallelism(1)
 
-    @Volatile
-    private var fieldCounter: Int = 0
+    private val imeState = ImeState()
 
     @Volatile
     private var isExplicitDisconnect: Boolean = false
@@ -238,7 +305,7 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
         }
     }
 
-    private fun handleIncomingMessage(msg: Remotemessage.RemoteMessage, output: OutputStream) {
+    internal fun handleIncomingMessage(msg: Remotemessage.RemoteMessage, output: OutputStream) {
         if (msg.hasRemoteConfigure()) {
             val serverFeatures = msg.remoteConfigure.code1
             val activeFeatures = if (serverFeatures != 0) {
@@ -286,12 +353,15 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
         } else if (msg.hasRemoteError()) {
             Log.w(TAG, "Received remote error from TV: value=${msg.remoteError.value}")
         } else if (msg.hasRemoteImeBatchEdit()) {
-            imeCounter = msg.remoteImeBatchEdit.imeCounter
-            fieldCounter = msg.remoteImeBatchEdit.fieldCounter
+            imeState.onImeBatchEdit(msg.remoteImeBatchEdit)
+        } else if (msg.hasRemoteImeShowRequest()) {
+            imeState.onImeShowRequest(msg.remoteImeShowRequest)
         } else if (msg.hasRemoteImeKeyInject()) {
-            if (msg.remoteImeKeyInject.hasAppInfo()) {
-                _currentApp.value = msg.remoteImeKeyInject.appInfo.appPackage
+            val inject = msg.remoteImeKeyInject
+            if (inject.hasAppInfo()) {
+                _currentApp.value = inject.appInfo.appPackage
             }
+            imeState.onImeKeyInject(inject)
         } else if (msg.hasRemoteSetVolumeLevel()) {
             val vol = msg.remoteSetVolumeLevel
             _volumeState.value = VolumeState(
@@ -307,7 +377,7 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
         direction: Remotemessage.RemoteDirection = Remotemessage.RemoteDirection.SHORT,
     ) {
         val out = outputStream ?: return
-        clientScope.launch {
+        clientScope.launch(sendDispatcher) {
             try {
                 val keyMsg = Remotemessage.RemoteMessage.newBuilder()
                     .setRemoteKeyInject(
@@ -321,34 +391,66 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
         }
     }
 
+    internal class ImeState {
+        @Volatile
+        var imeCounter: Int = 0
+            private set
+
+        @Volatile
+        var fieldCounter: Int = 0
+            private set
+
+        @Volatile
+        private var hasImeCounter: Boolean = false
+
+        @Volatile
+        private var hasImeFieldCounter: Boolean = false
+
+        fun onImeKeyInject(inject: Remotemessage.RemoteImeKeyInject) {
+            if (inject.hasAppInfo()) {
+                imeCounter = inject.appInfo.counter
+                hasImeCounter = imeCounter != 0
+            }
+            if (inject.hasTextFieldStatus()) {
+                fieldCounter = inject.textFieldStatus.counterField
+                hasImeFieldCounter = fieldCounter != 0
+            }
+        }
+
+        fun onImeShowRequest(showRequest: Remotemessage.RemoteImeShowRequest) {
+            if (showRequest.hasRemoteTextFieldStatus()) {
+                fieldCounter = showRequest.remoteTextFieldStatus.counterField
+                hasImeFieldCounter = true
+            }
+        }
+
+        fun onImeBatchEdit(batchEdit: Remotemessage.RemoteImeBatchEdit) {
+            if (!hasImeCounter) {
+                imeCounter = batchEdit.imeCounter
+            }
+            if (!hasImeFieldCounter) {
+                fieldCounter = batchEdit.fieldCounter
+            }
+        }
+
+        fun reset() {
+            imeCounter = 0
+            fieldCounter = 0
+            hasImeCounter = false
+            hasImeFieldCounter = false
+        }
+    }
+
     fun sendText(text: String) {
         val out = outputStream ?: return
         if (text.isEmpty()) return
-        clientScope.launch {
+        clientScope.launch(sendDispatcher) {
             try {
-                val cursor = text.length
-                val textFieldStatus = Remotemessage.RemoteTextFieldStatus.newBuilder()
-                    .setCounterField(fieldCounter)
-                    .setValue(text)
-                    .setStart(cursor)
-                    .setEnd(cursor)
-                    .build()
-
-                val editInfo = Remotemessage.RemoteEditInfo.newBuilder()
-                    .setInsert(1)
-                    .setTextFieldStatus(textFieldStatus)
-                    .build()
-
-                val batchEdit = Remotemessage.RemoteImeBatchEdit.newBuilder()
-                    .setImeCounter(imeCounter)
-                    .setFieldCounter(fieldCounter)
-                    .addEditInfo(editInfo)
-                    .build()
-
-                val msg = Remotemessage.RemoteMessage.newBuilder()
-                    .setRemoteImeBatchEdit(batchEdit)
-                    .build()
-
+                val msg = buildTextBatchEditMessage(
+                    text = text,
+                    imeCounter = imeState.imeCounter,
+                    fieldCounter = imeState.fieldCounter,
+                )
                 VarintFraming.sendFramedMessage(msg.toByteArray(), out)
             } catch (_: Exception) {}
         }
@@ -356,6 +458,10 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
 
     fun sendEnter() {
         sendKey(Remotemessage.RemoteKeyCode.KEYCODE_DPAD_CENTER)
+    }
+
+    fun sendBackspace() {
+        sendKey(Remotemessage.RemoteKeyCode.KEYCODE_DEL)
     }
 
     fun disconnect() {
@@ -372,6 +478,7 @@ class AndroidTvClient(private val sslManager: AndroidTvSslManager) {
         } catch (_: Exception) {}
         socket = null
         outputStream = null
+        imeState.reset()
         if (!keepState &&
             _connectionState.value !is ConnectionState.Error &&
             _connectionState.value !is ConnectionState.NeedsPairing

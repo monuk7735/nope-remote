@@ -3,6 +3,7 @@ package com.monuk7735.nope.remote.models.database
 import android.os.Parcelable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.outlined.Input
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -103,6 +104,7 @@ data class AndroidTvButtonDBModel(
         if (getTextIcon() != null) return null
         return when (keyCodeName) {
             "ACTION_KEYBOARD" -> Icons.Outlined.Keyboard
+            "KEYCODE_DEL" -> Icons.AutoMirrored.Outlined.Backspace
             "KEYCODE_POWER" -> Icons.Outlined.PowerSettingsNew
             "KEYCODE_TV_POWER" -> Icons.Outlined.Tv
             "KEYCODE_HOME" -> Icons.Outlined.Home
